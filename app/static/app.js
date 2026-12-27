@@ -9,7 +9,7 @@ const view = document.getElementById("view");
 const notice = document.getElementById("notice");
 const noticeText = document.getElementById("notice-text");
 const themeButton = document.getElementById("theme");
-const wide = matchMedia("(min-width: 1080px)");
+const wide = matchMedia("(min-width: 900px)");
 const columns = () => (wide.matches ? 14 : 7);
 const savedSort = localStorage.getItem("sort");
 
@@ -34,7 +34,7 @@ const find = (id) => state.summaries.find((summary) => summary.habit.id === id);
 
 // Rysuje widok od nowa i oddaje fokus elementowi o tym samym kluczu.
 const render = (changes = {}) => {
-  state = { ...state, ...changes };
+  state = { ...state, ...changes, columns: columns() };
   const key = document.activeElement?.dataset?.key;
   const summary = find(state.openId);
   view.replaceChildren(...(summary ? habitView(state, actions, summary) : listView(state, actions)));
@@ -43,7 +43,11 @@ const render = (changes = {}) => {
   state = { ...state, justMarked: null, intro: false };
 };
 
+// Potwierdzenie znika samo, a komunikat o błędzie czeka na zamknięcie.
+let noticeTimer;
 const notify = (text, failed = false) => {
+  clearTimeout(noticeTimer);
+  if (!failed) noticeTimer = setTimeout(() => (notice.hidden = true), 6000);
   notice.hidden = false;
   notice.classList.toggle("failed", failed);
   noticeText.textContent = text;
@@ -181,13 +185,14 @@ document.getElementById("notice-close").addEventListener("click", () => {
 
 window.addEventListener("hashchange", async () => {
   notice.hidden = true;
+  document.getElementById("dialog").close();
   state = { ...state, month: null };
   await load();
   view.querySelector("h1")?.focus();
   scrollTo(0, 0);
 });
 
-wide.addEventListener("change", () => state.today && render({ columns: columns() }));
+wide.addEventListener("change", () => state.today && render());
 
 // Po powrocie do karty odświeżamy dane: mógł minąć dzień albo zmieniła je inna karta.
 document.addEventListener("visibilitychange", () => {

@@ -35,3 +35,9 @@ export const hatch = (seed) => drawing("hatch", "0 0 44 44", HATCHES[seed % HATC
 
 export const circle = () =>
   drawing("circle", "0 0 44 44", "M30 5C16 1 4 9 4 22s9 19 20 18 17-10 16-20S30 4 17 6");
+
+// Znak czerwonym długopisem, gdy wszystko na dziś jest zrobione.
+export const tick = () => drawing("tick", "0 0 44 44", "M5 25C10 28 13 33 16 39 21 25 29 13 41 4");
+
+const ICONS = { left: "M15 5 8 12l7 7", right: "M9 5l7 7-7 7", plus: "M12 5v14M5 12h14" };
+export const icon = (name) => drawing("icon", "0 0 24 24", ICONS[name]);

@@ -6,6 +6,8 @@ const toDate = (iso) => new Date(`${iso}T00:00:00Z`);
 const toIso = (date) => date.toISOString().slice(0, 10);
 const formatter = (options) => new Intl.DateTimeFormat("pl-PL", { timeZone: "UTC", ...options });
 
+const weekdayFormat = formatter({ weekday: "long" });
+const rangeFormat = formatter({ day: "numeric", month: "short" });
 const longFormat = formatter({ weekday: "long", day: "numeric", month: "long" });
 const fullFormat = formatter({ day: "numeric", month: "long", year: "numeric" });
 const monthFormat = formatter({ month: "long", year: "numeric" });
@@ -19,6 +21,8 @@ export const dayOfMonth = (iso) => toDate(iso).getUTCDate();
 export const monday = (iso) => addDays(iso, 1 - weekday(iso));
 export const range = (first, count) => Array.from({ length: count }, (_, n) => addDays(first, n));
 
+export const weekdayName = (iso) => weekdayFormat.format(toDate(iso));
+export const dateRange = (first, last) => rangeFormat.formatRange(toDate(first), toDate(last));
 export const longDate = (iso) => longFormat.format(toDate(iso));
 export const fullDate = (iso) => fullFormat.format(toDate(iso));
 

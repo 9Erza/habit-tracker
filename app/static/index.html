@@ -12,17 +12,22 @@
     <script type="module" src="/static/app.js"></script>
   </head>
   <body>
-    <header class="top">
-      <a class="brand" href="#">Habit Tracker</a>
-      <button id="theme" class="button quiet" type="button"></button>
+    <header class="cover">
+      <a class="label" href="#">
+        <span class="label-name">Habit Tracker</span>
+        <span class="label-line">dziennik nawyków</span>
+      </a>
+      <button id="theme" class="button on-cover" type="button"></button>
     </header>
-    <main id="view">
-      <p class="note">Otwieram dziennik…</p>
-      <noscript><p class="note">Ta aplikacja wymaga włączonej obsługi JavaScript.</p></noscript>
+    <main id="view" class="book">
+      <div class="page single">
+        <p>Otwieram dziennik…</p>
+        <noscript><p>Ta aplikacja wymaga włączonej obsługi JavaScript.</p></noscript>
+      </div>
     </main>
     <div id="notice" class="notice" hidden>
       <p id="notice-text" role="status"></p>
-      <button id="notice-close" class="button quiet" type="button">Zamknij</button>
+      <button id="notice-close" class="button" type="button">Zamknij</button>
     </div>
     <dialog id="dialog" class="dialog" aria-labelledby="dialog-title"></dialog>
   </body>

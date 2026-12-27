@@ -3,7 +3,7 @@
 Dziennik codziennych nawyków: aplikacja internetowa z REST API (FastAPI, SQLite), napisana w stylu funkcyjnym.
 Projekt semestralny z przedmiotu „Programowanie aplikacji internetowych w językach funkcyjnych”.
 
-![Lista nawyków z kratkami kolejnych dni, seriami i sumami](docs/lista.jpg)
+![Otwarty zeszyt: po lewej plan na dziś, po prawej nawyki z kratkami kolejnych dni, seriami i sumami](docs/lista.jpg)
 
 ## Funkcje
 

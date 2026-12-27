@@ -7,11 +7,12 @@ import anyio
 import pytest
 from fastapi.testclient import TestClient
 
-from app.core import DayRun, Habit, Summary
+from app.core import DayRun, Habit, History, Nothing, Some, Summary
 from app.main import create_app, summarize_all
 
 TODAY = date(2027, 1, 5)
 HABIT = {"name": "Czytanie", "start": "2027-01-01"}
+SAVED = {"id": 1, **HABIT, "weekdays": [1, 2, 3, 4, 5, 6, 7], "ink": "blue"}
 
 
 @pytest.fixture
@@ -46,7 +47,7 @@ def test_create_list_and_get_habit(client):
     created = client.post("/api/habits", json=HABIT)
 
     assert created.status_code == 201
-    assert created.json() == {"id": 1, **HABIT}
+    assert created.json() == SAVED
     assert client.get("/api/habits").json() == [created.json()]
     assert client.get("/api/habits/1").json() == created.json()
 
@@ -63,9 +64,12 @@ def test_mark_summarize_and_unmark(client, habit_url):
     mark(client, habit_url, "2027-01-02", "2027-01-04", "2027-01-05")
     summary = client.get(f"{habit_url}/summary").json()
     assert summary == {
-        "habit": {"id": 1, **HABIT},
+        "habit": SAVED,
+        "scheduled_today": True,
+        "done_today": True,
         "streak_length": 2,
         "streak_since": "2027-01-04",
+        "longest_streak": 2,
         "total": 3,
     }
 
@@ -87,7 +91,7 @@ def test_delete_habit(client, habit_url):
 
     deleted = client.delete(habit_url)
 
-    assert (deleted.status_code, deleted.json()) == (200, {"id": 1, **HABIT})
+    assert (deleted.status_code, deleted.json()) == (200, SAVED)
     assert client.get(habit_url).status_code == 404
 
 
@@ -114,6 +118,8 @@ def test_day_outside_allowed_range(client, habit_url, day, code):
     [
         ("GET", "/api/habits/9", None),
         ("DELETE", "/api/habits/9", None),
+        ("PUT", "/api/habits/9", HABIT),
+        ("GET", "/api/habits/9/months", None),
         ("GET", "/api/habits/9/summary", None),
         ("GET", "/api/habits/9/entries", None),
         ("GET", "/api/habits/9/weeks", None),
@@ -296,13 +302,80 @@ def test_habits_are_summarized_concurrently():
     barrier = Barrier(2, timeout=5)
     habits = (Habit(1, "Czytanie", TODAY), Habit(2, "Bieganie", TODAY))
 
-    def load_days(habit_id):
+    def find_history(habit_id):
         barrier.wait()
-        return frozenset({TODAY})
+        return Some(History(habits[habit_id - 1], frozenset({TODAY})))
 
-    assert summarize_all(habits, load_days, TODAY) == tuple(
-        Summary(habit, DayRun(TODAY), 1) for habit in habits
+    assert summarize_all(habits, find_history, TODAY) == tuple(
+        Summary(
+            habit,
+            scheduled_today=True,
+            done_today=True,
+            current=DayRun(TODAY),
+            longest=DayRun(TODAY),
+            total=1,
+        )
+        for habit in habits
     )
+
+
+def test_habit_deleted_during_summary_is_skipped():
+    assert summarize_all((Habit(1, "Czytanie", TODAY),), lambda _: Nothing(), TODAY) == ()
+
+
+def test_today_comes_from_the_server_clock(client):
+    assert client.get("/api/today").json() == {"today": "2027-01-05"}
+
+
+def test_edit_habit(client, habit_url):
+    mark(client, habit_url, "2027-01-04")
+    changes = {"name": " Basen ", "start": "2027-01-02", "weekdays": [4, 1], "ink": "teal"}
+
+    edited = client.put(habit_url, json=changes)
+
+    expected = {"id": 1, "name": "Basen", "start": "2027-01-02", "weekdays": [1, 4], "ink": "teal"}
+    assert (edited.status_code, edited.json()) == (200, expected)
+    summary = client.get(f"{habit_url}/summary").json()
+    assert (summary["habit"], summary["scheduled_today"]) == (expected, False)
+    assert (summary["done_today"], summary["streak_length"], summary["total"]) == (False, 1, 1)
+
+
+def test_edit_reports_all_errors_and_changes_nothing(client, habit_url):
+    mark(client, habit_url, "2027-01-04")
+
+    response = client.put(habit_url, json={"name": "", "start": "2027-01-05", "weekdays": []})
+
+    assert response.status_code == 422
+    assert codes(response) == ["BlankName", "StartAfterEntry", "NoWeekdays"]
+    assert client.get(habit_url).json() == SAVED
+
+
+@pytest.mark.parametrize(
+    "extra", [{"weekdays": [0]}, {"weekdays": [8]}, {"weekdays": ["1"]}, {"ink": "pink"}]
+)
+def test_unknown_weekday_or_ink_is_invalid_format(client, extra):
+    response = client.post("/api/habits", json={**HABIT, **extra})
+
+    assert (response.status_code, set(codes(response))) == (422, {"InvalidFormat"})
+
+
+def test_done_today_changes_with_marking(client, habit_url):
+    def done():
+        return client.get("/api/summary").json()[0]["done_today"]
+
+    mark(client, habit_url, "2027-01-04")
+    assert done() is False
+    mark(client, habit_url, "2027-01-05")
+    assert done() is True
+    client.delete(f"{habit_url}/entries/2027-01-05")
+    assert done() is False
+
+
+def test_months(client, habit_url):
+    assert client.get(f"{habit_url}/months").json() == []
+    mark(client, habit_url, "2027-01-01", "2027-01-05")
+
+    assert client.get(f"{habit_url}/months").json() == [{"year": 2027, "month": 1, "count": 2}]
 
 
 def test_requests_are_logged(client, caplog):

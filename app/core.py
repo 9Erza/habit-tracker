@@ -3,18 +3,58 @@
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import date
+from enum import StrEnum
 from itertools import groupby
 
 NAME_LIMIT = 60
+
+
+# Harmonogram: codziennie albo w wybrane dni tygodnia (ISO: 1 to poniedziałek, 7 to niedziela)
+
+EVERY_DAY = frozenset(range(1, 8))
+
+
+@dataclass(frozen=True, slots=True)
+class Daily:
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class OnWeekdays:
+    days: frozenset[int]
+
+
+type Schedule = Daily | OnWeekdays
+
+
+class Ink(StrEnum):
+    BLUE = "blue"
+    RED = "red"
+    GREEN = "green"
+    VIOLET = "violet"
+    ORANGE = "orange"
+    TEAL = "teal"
 
 
 # Typy produktowe
 
 
 @dataclass(frozen=True, slots=True)
+class HabitDraft:
+    """Dane z formularza przed walidacją."""
+
+    name: str
+    start: date
+    weekdays: frozenset[int] = EVERY_DAY
+    ink: Ink = Ink.BLUE
+
+
+@dataclass(frozen=True, slots=True)
 class NewHabit:
     name: str
     start: date
+    schedule: Schedule = Daily()
+    ink: Ink = Ink.BLUE
 
 
 @dataclass(frozen=True, slots=True)
@@ -22,6 +62,8 @@ class Habit:
     id: int
     name: str
     start: date
+    schedule: Schedule = Daily()
+    ink: Ink = Ink.BLUE
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,9 +73,24 @@ class Entry:
 
 
 @dataclass(frozen=True, slots=True)
+class History:
+    """Nawyk razem ze wszystkimi dniami wykonania."""
+
+    habit: Habit
+    days: frozenset[date]
+
+
+@dataclass(frozen=True, slots=True)
 class WeekCount:
     year: int
     week: int
+    count: int
+
+
+@dataclass(frozen=True, slots=True)
+class MonthCount:
+    year: int
+    month: int
     count: int
 
 
@@ -65,7 +122,10 @@ type Streak = NoStreak | DayRun
 @dataclass(frozen=True, slots=True)
 class Summary:
     habit: Habit
-    streak: Streak
+    scheduled_today: bool
+    done_today: bool
+    current: Streak
+    longest: Streak
     total: int
 
 
@@ -85,6 +145,17 @@ class NameTooLong:
 @dataclass(frozen=True, slots=True)
 class StartInFuture:
     start: date
+
+
+@dataclass(frozen=True, slots=True)
+class StartAfterEntry:
+    start: date
+    first_entry: date
+
+
+@dataclass(frozen=True, slots=True)
+class NoWeekdays:
+    pass
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,6 +188,8 @@ type DomainError = (
     BlankName
     | NameTooLong
     | StartInFuture
+    | StartAfterEntry
+    | NoWeekdays
     | DayBeforeStart
     | DayInFuture
     | HabitNotFound
@@ -179,18 +252,48 @@ def name_errors(name: str) -> tuple[DomainError, ...]:
     return ()
 
 
-def start_errors(start: date, today: date) -> tuple[DomainError, ...]:
-    return (StartInFuture(start),) if start > today else ()
+def start_errors(start: date, today: date, days: frozenset[date]) -> tuple[DomainError, ...]:
+    if start > today:
+        return (StartInFuture(start),)
+    if days and start > min(days):
+        return (StartAfterEntry(start, min(days)),)
+    return ()
 
 
-def validate_habit(name: str, start: date, today: date) -> Result[NewHabit]:
-    """Zbiera błędy nazwy i daty zamiast kończyć na pierwszym."""
-    trimmed = name.strip()
-    match name_errors(trimmed) + start_errors(start, today):
+def weekday_errors(weekdays: frozenset[int]) -> tuple[DomainError, ...]:
+    return () if weekdays else (NoWeekdays(),)
+
+
+def schedule_of(weekdays: frozenset[int]) -> Schedule:
+    return Daily() if weekdays == EVERY_DAY else OnWeekdays(weekdays)
+
+
+def weekdays_of(schedule: Schedule) -> frozenset[int]:
+    match schedule:
+        case Daily():
+            return EVERY_DAY
+        case OnWeekdays(weekdays):
+            return weekdays
+
+
+def validate_habit(
+    draft: HabitDraft, today: date, days: frozenset[date] = frozenset()
+) -> Result[NewHabit]:
+    """Zbiera błędy wszystkich pól zamiast kończyć na pierwszym.
+
+    Argument days to istniejące wpisy: przy edycji start nie może ich wyprzedzić.
+    """
+    name = draft.name.strip()
+    errors = (
+        name_errors(name)
+        + start_errors(draft.start, today, days)
+        + weekday_errors(draft.weekdays)
+    )
+    match errors:
         case (first, *rest):
             return Err(first, tuple(rest))
         case _:
-            return Ok(NewHabit(trimmed, start))
+            return Ok(NewHabit(name, draft.start, schedule_of(draft.weekdays), draft.ink))
 
 
 def validate_day(habit: Habit, day: date, today: date) -> Result[Entry]:
@@ -201,10 +304,10 @@ def validate_day(habit: Habit, day: date, today: date) -> Result[Entry]:
     return Ok(Entry(habit.id, day))
 
 
-def require_habit(habit_id: int, found: Option[Habit]) -> Result[Habit]:
+def require_history(habit_id: int, found: Option[History]) -> Result[History]:
     match found:
-        case Some(habit):
-            return Ok(habit)
+        case Some(history):
+            return Ok(history)
         case Nothing():
             return Err(HabitNotFound(habit_id))
 
@@ -212,21 +315,45 @@ def require_habit(habit_id: int, found: Option[Habit]) -> Result[Habit]:
 # Statystyki
 
 
-def day_runs(days: frozenset[date]) -> tuple[DayRun, ...]:
-    """Dzieli dni na serie: w ciągu kolejnych dni różnica numeru dnia i pozycji jest stała."""
-    numbered = enumerate(sorted(days))
-    groups = groupby(numbered, key=lambda pair: pair[1].toordinal() - pair[0])
+def is_scheduled(schedule: Schedule, day: date) -> bool:
+    return day.isoweekday() in weekdays_of(schedule)
+
+
+def scheduled_until(schedule: Schedule, day: date) -> int:
+    """Liczba dni harmonogramu od początku kalendarza do podanego dnia włącznie."""
+    weekdays = weekdays_of(schedule)
+    # Kalendarz zaczyna się w poniedziałek 0001-01-01, więc tygodnie dzielą się równo.
+    full_weeks, days_after_monday = divmod(day.toordinal() - 1, 7)
+    return full_weeks * len(weekdays) + sum(n <= days_after_monday + 1 for n in weekdays)
+
+
+def day_runs(schedule: Schedule, days: frozenset[date]) -> tuple[DayRun, ...]:
+    """Dzieli wykonania na serie dni harmonogramu bez przerw.
+
+    W jednej serii numer dnia w harmonogramie rośnie tak samo jak pozycja na liście,
+    więc ich różnica jest stała. Wykonania poza harmonogramem nie wpływają na serie.
+    """
+    planned = sorted(day for day in days if is_scheduled(schedule, day))
+    groups = groupby(
+        enumerate(planned), key=lambda pair: scheduled_until(schedule, pair[1]) - pair[0]
+    )
     runs = (tuple(day for _, day in group) for _, group in groups)
     return tuple(DayRun(first, tuple(rest)) for first, *rest in runs)
 
 
-def current_streak(days: frozenset[date], today: date) -> Streak:
-    """Ostatnia seria, o ile kończy się dziś albo wczoraj. Trwający dzień jej nie zeruje."""
-    match day_runs(frozenset(day for day in days if day <= today)):
-        case (*_, last) if (today - last.until).days <= 1:
-            return last
+def current_streak(schedule: Schedule, days: frozenset[date], today: date) -> Streak:
+    """Ostatnia seria, jeśli nie pominięto po niej żadnego dnia. Trwający dzień jej nie zeruje."""
+    match day_runs(schedule, frozenset(day for day in days if day <= today)):
+        case (*_, last):
+            unmarked = scheduled_until(schedule, today) - scheduled_until(schedule, last.until)
+            still_open = 1 if is_scheduled(schedule, today) else 0
+            return last if unmarked <= still_open else NoStreak()
         case _:
             return NoStreak()
+
+
+def longest_streak(schedule: Schedule, days: frozenset[date]) -> Streak:
+    return max(day_runs(schedule, days), key=lambda run: run.length, default=NoStreak())
 
 
 def weekly_counts(days: frozenset[date]) -> Iterator[WeekCount]:
@@ -238,5 +365,18 @@ def weekly_counts(days: frozenset[date]) -> Iterator[WeekCount]:
     )
 
 
-def summarize(habit: Habit, days: frozenset[date], today: date) -> Summary:
-    return Summary(habit, current_streak(days, today), len(days))
+def monthly_counts(days: frozenset[date]) -> tuple[MonthCount, ...]:
+    months = groupby(sorted(days), key=lambda day: (day.year, day.month))
+    return tuple(MonthCount(year, month, len(tuple(group))) for (year, month), group in months)
+
+
+def summarize(history: History, today: date) -> Summary:
+    habit, days = history.habit, history.days
+    return Summary(
+        habit,
+        scheduled_today=is_scheduled(habit.schedule, today),
+        done_today=today in days,
+        current=current_streak(habit.schedule, days, today),
+        longest=longest_streak(habit.schedule, days),
+        total=len(days),
+    )

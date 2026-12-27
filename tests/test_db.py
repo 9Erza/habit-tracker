@@ -4,7 +4,21 @@ from datetime import date
 import pytest
 
 from app import db
-from app.core import Entry, Habit, NewHabit, Nothing, Ok, Some
+from app.core import (
+    Daily,
+    Entry,
+    Err,
+    Habit,
+    HabitDraft,
+    History,
+    Ink,
+    NewHabit,
+    Nothing,
+    Ok,
+    OnWeekdays,
+    Some,
+    StartAfterEntry,
+)
 
 START = date(2027, 1, 1)
 TODAY = date(2027, 1, 5)
@@ -23,8 +37,51 @@ def test_data_survives_reopening(path):
 
     db.create_schema(path)
 
-    assert db.find_habit(path, habit.id) == Some(Habit(habit.id, "Czytanie", START))
-    assert db.load_days(path, habit.id) == frozenset({TODAY})
+    assert db.find_history(path, habit.id) == Some(
+        History(Habit(habit.id, "Czytanie", START), frozenset({TODAY}))
+    )
+
+
+def test_schedule_and_ink_are_restored(path):
+    new = NewHabit("Basen", START, OnWeekdays(frozenset({3, 1})), Ink.TEAL)
+
+    assert db.list_habits(path) == ()
+    db.add_habit(path, new)
+
+    assert db.list_habits(path) == (Habit(1, new.name, new.start, new.schedule, new.ink),)
+
+
+def test_old_database_is_upgraded_without_losing_data(tmp_path):
+    old = tmp_path / "old.db"
+    with db.connect(old) as conn:
+        conn.executescript(
+            """
+            CREATE TABLE habits (id INTEGER PRIMARY KEY, name TEXT NOT NULL, start TEXT NOT NULL);
+            CREATE TABLE entries (
+                habit_id INTEGER NOT NULL REFERENCES habits(id),
+                day TEXT NOT NULL,
+                PRIMARY KEY (habit_id, day)
+            );
+            INSERT INTO habits VALUES (5, 'Czytanie', '2027-01-01');
+            INSERT INTO entries VALUES (5, '2027-01-05');
+            """
+        )
+
+    db.create_schema(old)
+    db.create_schema(old)
+
+    habit = Habit(5, "Czytanie", START, Daily(), Ink.BLUE)
+    assert db.find_history(old, 5) == Some(History(habit, frozenset({TODAY})))
+
+
+def test_rejected_edit_changes_nothing(path):
+    habit = db.add_habit(path, NewHabit("Czytanie", START))
+    db.add_entry(path, habit.id, START, TODAY)
+
+    result = db.update_habit(path, habit.id, HabitDraft("Bieganie", TODAY), TODAY)
+
+    assert result == Err(StartAfterEntry(TODAY, START))
+    assert db.list_habits(path) == (habit,)
 
 
 def test_delete_removes_habit_with_its_entries_only(path):
@@ -35,9 +92,10 @@ def test_delete_removes_habit_with_its_entries_only(path):
 
     assert db.delete_habit(path, first.id) == Ok(first)
 
-    assert db.find_habit(path, first.id) == Nothing()
-    assert db.load_days(path, first.id) == frozenset()
-    assert db.load_days(path, second.id) == frozenset({TODAY})
+    assert db.find_history(path, first.id) == Nothing()
+    assert db.find_history(path, second.id) == Some(History(second, frozenset({TODAY})))
+    with db.connect(path) as conn:
+        assert conn.execute("SELECT habit_id FROM entries").fetchall() == [(second.id,)]
 
 
 def test_failed_delete_rolls_back_removed_entries(path):
@@ -54,8 +112,7 @@ def test_failed_delete_rolls_back_removed_entries(path):
     with pytest.raises(sqlite3.IntegrityError, match="awaria po usunięciu wpisów"):
         db.delete_habit(path, habit.id)
 
-    assert db.find_habit(path, habit.id) == Some(habit)
-    assert db.load_days(path, habit.id) == frozenset({TODAY})
+    assert db.find_history(path, habit.id) == Some(History(habit, frozenset({TODAY})))
 
 
 def test_foreign_keys_are_enforced(path):

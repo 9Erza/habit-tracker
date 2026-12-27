@@ -5,6 +5,7 @@ import re
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
+from functools import partial
 from pathlib import Path as FilePath
 from time import perf_counter
 from typing import Annotated
@@ -13,10 +14,11 @@ from fastapi import Depends, FastAPI, Path, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.sse import EventSourceResponse
-from pydantic import AfterValidator, BaseModel, BeforeValidator
+from pydantic import AfterValidator, BaseModel, BeforeValidator, Field
 
 from app import db
 from app.core import (
+    EVERY_DAY,
     NAME_LIMIT,
     BlankName,
     DayBeforeStart,
@@ -28,17 +30,28 @@ from app.core import (
     EntryNotFound,
     Err,
     Habit,
+    HabitDraft,
     HabitNotFound,
+    History,
+    Ink,
+    MonthCount,
     NameTooLong,
     NoStreak,
+    NoWeekdays,
     Ok,
+    Option,
     Result,
+    Some,
+    StartAfterEntry,
     StartInFuture,
+    Streak,
     Summary,
     WeekCount,
-    require_habit,
+    monthly_counts,
+    require_history,
     summarize,
     validate_habit,
+    weekdays_of,
     weekly_counts,
 )
 
@@ -67,17 +80,34 @@ def encodable(text: str) -> str:
 class HabitIn(BaseModel):
     name: Annotated[str, AfterValidator(encodable)]
     start: IsoDate
+    weekdays: frozenset[Annotated[int, Field(strict=True, ge=1, le=7)]] = EVERY_DAY
+    ink: Ink = Ink.BLUE
 
 
 class EntryIn(BaseModel):
     day: IsoDate
 
 
+class HabitOut(BaseModel):
+    id: int
+    name: str
+    start: date
+    weekdays: list[int]
+    ink: Ink
+
+
 class SummaryOut(BaseModel):
-    habit: Habit
+    habit: HabitOut
+    scheduled_today: bool
+    done_today: bool
     streak_length: int
     streak_since: date | None
+    longest_streak: int
     total: int
+
+
+class TodayOut(BaseModel):
+    today: date
 
 
 class ErrorOut(BaseModel):
@@ -122,6 +152,10 @@ def message_of(error: DomainError) -> str:
             return f"Nazwa ma {length} znaków, a limit to {NAME_LIMIT}."
         case StartInFuture(start):
             return f"Data startu {start} jest w przyszłości."
+        case StartAfterEntry(start, first_entry):
+            return f"Data startu {start} jest późniejsza niż pierwsze wykonanie {first_entry}."
+        case NoWeekdays():
+            return "Wybierz co najmniej jeden dzień tygodnia."
         case DayBeforeStart(day, start):
             return f"Dzień {day} jest przed startem nawyku {start}."
         case DayInFuture(day):
@@ -164,26 +198,49 @@ async def log_request(request: Request, call_next):
     return response
 
 
-def to_summary_out(summary: Summary) -> SummaryOut:
-    match summary.streak:
+def to_draft(body: HabitIn) -> HabitDraft:
+    return HabitDraft(body.name, body.start, body.weekdays, body.ink)
+
+
+def to_habit_out(habit: Habit) -> HabitOut:
+    return HabitOut(
+        id=habit.id,
+        name=habit.name,
+        start=habit.start,
+        weekdays=sorted(weekdays_of(habit.schedule)),
+        ink=habit.ink,
+    )
+
+
+def length_and_start(streak: Streak) -> tuple[int, date | None]:
+    match streak:
         case DayRun() as run:
-            streak_length, streak_since = run.length, run.since
+            return run.length, run.since
         case NoStreak():
-            streak_length, streak_since = 0, None
+            return 0, None
+
+
+def to_summary_out(summary: Summary) -> SummaryOut:
+    streak_length, streak_since = length_and_start(summary.current)
+    longest_streak, _ = length_and_start(summary.longest)
     return SummaryOut(
-        habit=summary.habit,
+        habit=to_habit_out(summary.habit),
+        scheduled_today=summary.scheduled_today,
+        done_today=summary.done_today,
         streak_length=streak_length,
         streak_since=streak_since,
+        longest_streak=longest_streak,
         total=summary.total,
     )
 
 
 def summarize_all(
-    habits: tuple[Habit, ...], load_days: Callable[[int], frozenset[date]], today: date
+    habits: tuple[Habit, ...], find_history: Callable[[int], Option[History]], today: date
 ) -> tuple[Summary, ...]:
-    """Każdy nawyk jest liczony w osobnym zadaniu, które czyta własne dane i zwraca nową wartość."""
+    """Każda historia jest czytana w osobnym zadaniu. Nawyk usunięty w międzyczasie jest pomijany."""
     with ThreadPoolExecutor(max_workers=4) as pool:
-        return tuple(pool.map(lambda habit: summarize(habit, load_days(habit.id), today), habits))
+        found = tuple(pool.map(lambda habit: find_history(habit.id), habits))
+    return tuple(summarize(option.value, today) for option in found if isinstance(option, Some))
 
 
 def create_app(
@@ -196,31 +253,35 @@ def create_app(
     app.add_exception_handler(DomainFailure, on_domain_failure)
     app.add_exception_handler(RequestValidationError, on_invalid_format)
 
-    def existing_habit(habit_id: HabitId) -> Habit:
-        return unwrap(require_habit(habit_id, db.find_habit(db_path, habit_id)))
+    def existing_history(habit_id: HabitId) -> History:
+        return unwrap(require_history(habit_id, db.find_history(db_path, habit_id)))
 
-    ExistingHabit = Annotated[Habit, Depends(existing_habit)]
+    ExistingHistory = Annotated[History, Depends(existing_history)]
 
-    def history(habit: ExistingHabit) -> frozenset[date]:
-        return db.load_days(db_path, habit.id)
-
-    History = Annotated[frozenset[date], Depends(history)]
+    @app.get("/api/today")
+    def get_today() -> TodayOut:
+        return TodayOut(today=today())
 
     @app.post("/api/habits", status_code=201, responses=errors_doc(422))
-    def create_habit(body: HabitIn) -> Habit:
-        return db.add_habit(db_path, unwrap(validate_habit(body.name, body.start, today())))
+    def create_habit(body: HabitIn) -> HabitOut:
+        new = unwrap(validate_habit(to_draft(body), today()))
+        return to_habit_out(db.add_habit(db_path, new))
 
     @app.get("/api/habits")
-    def list_habits() -> tuple[Habit, ...]:
-        return db.list_habits(db_path)
+    def list_habits() -> list[HabitOut]:
+        return list(map(to_habit_out, db.list_habits(db_path)))
 
     @app.get("/api/habits/{habit_id}", responses=errors_doc(404, 422))
-    def get_habit(habit: ExistingHabit) -> Habit:
-        return habit
+    def get_habit(history: ExistingHistory) -> HabitOut:
+        return to_habit_out(history.habit)
+
+    @app.put("/api/habits/{habit_id}", responses=errors_doc(404, 422))
+    def edit_habit(habit_id: HabitId, body: HabitIn) -> HabitOut:
+        return to_habit_out(unwrap(db.update_habit(db_path, habit_id, to_draft(body), today())))
 
     @app.delete("/api/habits/{habit_id}", responses=errors_doc(404, 422))
-    def delete_habit(habit_id: HabitId) -> Habit:
-        return unwrap(db.delete_habit(db_path, habit_id))
+    def delete_habit(habit_id: HabitId) -> HabitOut:
+        return to_habit_out(unwrap(db.delete_habit(db_path, habit_id)))
 
     @app.post(
         "/api/habits/{habit_id}/entries", status_code=201, responses=errors_doc(404, 409, 422)
@@ -229,19 +290,22 @@ def create_app(
         return unwrap(db.add_entry(db_path, habit_id, body.day, today()))
 
     @app.delete("/api/habits/{habit_id}/entries/{day}", responses=errors_doc(404, 422))
-    def unmark_day(habit: ExistingHabit, day: IsoDate) -> Entry:
-        return unwrap(db.delete_entry(db_path, Entry(habit.id, day)))
+    def unmark_day(history: ExistingHistory, day: IsoDate) -> Entry:
+        return unwrap(db.delete_entry(db_path, Entry(history.habit.id, day)))
 
     @app.get("/api/habits/{habit_id}/summary", responses=errors_doc(404, 422))
-    def get_summary(habit: ExistingHabit, days: History) -> SummaryOut:
-        return to_summary_out(summarize(habit, days, today()))
+    def get_summary(history: ExistingHistory) -> SummaryOut:
+        return to_summary_out(summarize(history, today()))
+
+    @app.get("/api/habits/{habit_id}/months", responses=errors_doc(404, 422))
+    def get_months(history: ExistingHistory) -> tuple[MonthCount, ...]:
+        return monthly_counts(history.days)
 
     @app.get("/api/summary")
     def get_all_summaries() -> list[SummaryOut]:
         reference_day = today()
-        summaries = summarize_all(
-            db.list_habits(db_path), lambda habit_id: db.load_days(db_path, habit_id), reference_day
-        )
+        habits = db.list_habits(db_path)
+        summaries = summarize_all(habits, partial(db.find_history, db_path), reference_day)
         return list(map(to_summary_out, summaries))
 
     @app.get(
@@ -249,15 +313,15 @@ def create_app(
         response_class=EventSourceResponse,
         responses=errors_doc(404, 422),
     )
-    def stream_entries(habit: ExistingHabit, days: History) -> Iterator[Entry]:
-        yield from (Entry(habit.id, day) for day in sorted(days))
+    def stream_entries(history: ExistingHistory) -> Iterator[Entry]:
+        yield from (Entry(history.habit.id, day) for day in sorted(history.days))
 
     @app.get(
         "/api/habits/{habit_id}/weeks",
         response_class=EventSourceResponse,
         responses=errors_doc(404, 422),
     )
-    def stream_weeks(days: History) -> Iterator[WeekCount]:
-        yield from weekly_counts(days)
+    def stream_weeks(history: ExistingHistory) -> Iterator[WeekCount]:
+        yield from weekly_counts(history.days)
 
     return app

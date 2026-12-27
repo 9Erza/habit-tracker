@@ -1,0 +1,26 @@
+[project]
+name = "habit-tracker"
+version = "0.1.0"
+description = "Dziennik codziennych nawyków: REST API w stylu funkcyjnym"
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = [
+    "fastapi>=0.168.5",
+    "uvicorn>=0.58.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.coverage.run]
+source = ["app"]
+branch = true
+
+[dependency-groups]
+dev = [
+    "coverage>=7.18.1",
+    "httpx2>=2.18.2",
+    "hypothesis>=6.179.0",
+    "pytest>=9.2.0",
+]

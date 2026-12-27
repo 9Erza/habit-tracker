@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+.pytest_cache/
+.hypothesis/
+.coverage
+htmlcov/
+*.db
+*.db-journal
+.idea/
+.vscode/
+.claude/

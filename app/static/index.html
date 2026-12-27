@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="pl">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Habit Tracker</title>
+    <meta name="description" content="Dziennik codziennych nawyków">
+    <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+    <link rel="preload" href="/static/fonts/signika-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="/static/style.css">
+    <script src="/static/theme.js"></script>
+    <script type="module" src="/static/app.js"></script>
+  </head>
+  <body>
+    <header class="top">
+      <a class="brand" href="#">Habit Tracker</a>
+      <button id="theme" class="button quiet" type="button"></button>
+    </header>
+    <main id="view">
+      <p class="note">Otwieram dziennik…</p>
+      <noscript><p class="note">Ta aplikacja wymaga włączonej obsługi JavaScript.</p></noscript>
+    </main>
+    <div id="notice" class="notice" hidden>
+      <p id="notice-text" role="status"></p>
+      <button id="notice-close" class="button quiet" type="button">Zamknij</button>
+    </div>
+    <dialog id="dialog" class="dialog" aria-labelledby="dialog-title"></dialog>
+  </body>
+</html>

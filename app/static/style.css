@@ -1,0 +1,449 @@
+/* Zeszyt w kratkę. Cały układ stoi na siatce --k, więc kratki dni pokrywają się z kratkami papieru. */
+
+@font-face {
+  font-family: "Signika";
+  src: url("fonts/signika-latin-ext-wght-normal.woff2") format("woff2");
+  font-weight: 300 700;
+  font-display: swap;
+  unicode-range: U+100-130, U+132-151, U+154-17F, U+20A0-20C0;
+}
+
+@font-face {
+  font-family: "Signika";
+  src: url("fonts/signika-latin-wght-normal.woff2") format("woff2");
+  font-weight: 300 700;
+  font-display: swap;
+  unicode-range: U+20-7E, U+A0-FF, U+131, U+152-153, U+2013-2014, U+2018-201E, U+2022, U+2026, U+20AC;
+}
+
+:root {
+  --k: 22px;
+  /* Szerokość musi być nieparzystą liczbą kratek, żeby wyśrodkowana treść trafiła w linie tła. */
+  --width: calc(15 * var(--k));
+
+  color-scheme: light;
+  --paper: #fafcff;
+  --line: #d3e3f2;
+  --text: #16264a;
+  --muted: #4f6287;
+  --frame: #7690b5;
+  --margin: #d93a4c;
+  --primary: #1b3fb5;
+  --on-primary: #ffffff;
+  --danger: #b81f31;
+  --blue: #2450d0;
+  --red: #d4303f;
+  --green: #1b7f45;
+  --violet: #7a3fc2;
+  --orange: #b95303;
+  --teal: #0b7c86;
+}
+
+/* Tablica szkolna i kreda. */
+[data-theme="dark"] {
+  color-scheme: dark;
+  --paper: #1d4037;
+  --line: #295147;
+  --text: #f1f4ec;
+  --muted: #bccfc4;
+  --frame: #82a698;
+  --margin: #f08a8f;
+  --primary: #f6e08a;
+  --on-primary: #1a322b;
+  --danger: #ffb3b3;
+  --blue: #9cc4ff;
+  --red: #ff9e9e;
+  --green: #a6e38f;
+  --violet: #d5b3ff;
+  --orange: #ffc07a;
+  --teal: #7fe0da;
+}
+
+[data-ink="blue"] { --pen: var(--blue); }
+[data-ink="red"] { --pen: var(--red); }
+[data-ink="green"] { --pen: var(--green); }
+[data-ink="violet"] { --pen: var(--violet); }
+[data-ink="orange"] { --pen: var(--orange); }
+[data-ink="teal"] { --pen: var(--teal); }
+
+@media (max-width: 345px) {
+  :root { --k: 20px; }
+}
+
+@media (min-width: 640px) {
+  :root { --width: calc(27 * var(--k)); }
+}
+
+@media (min-width: 1080px) {
+  :root { --width: calc(47 * var(--k)); }
+}
+
+/* Podstawy */
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html {
+  -webkit-text-size-adjust: 100%;
+  min-height: 100%;
+  /* Stałe miejsce na pasek przewijania, żeby strona nie skakała między widokami. */
+  scrollbar-gutter: stable;
+  background-color: var(--paper);
+  background-image:
+    linear-gradient(var(--line) 1px, transparent 1px),
+    linear-gradient(90deg, var(--line) 1px, transparent 1px);
+  background-size: var(--k) var(--k);
+  background-position: 50% 0;
+}
+
+body {
+  position: relative;
+  width: var(--width);
+  min-height: 100vh;
+  margin: 0 auto;
+  padding-bottom: calc(5 * var(--k));
+  color: var(--text);
+  font: 400 17px / var(--k) "Signika", "Segoe UI", sans-serif;
+}
+
+/* Czerwony margines zeszytu */
+@media (min-width: 1080px) {
+  body::before {
+    content: "";
+    position: absolute;
+    inset: 0 auto 0 calc(-1 * var(--k));
+    border-left: 2px solid var(--margin);
+  }
+}
+
+h1, h2, p, ul, ol, fieldset { margin: 0; padding: 0; border: 0; }
+ul, ol { list-style: none; }
+h1, h2, legend, .lead { text-wrap: balance; }
+
+h1 {
+  margin-top: var(--k);
+  font-size: 34px;
+  font-weight: 600;
+  line-height: calc(2 * var(--k));
+  letter-spacing: -0.01em;
+}
+
+h2 { font-size: 20px; font-weight: 600; }
+h1:focus { outline: none; }
+
+a { color: inherit; text-decoration-color: var(--frame); text-underline-offset: 3px; }
+a:hover { text-decoration-color: currentColor; text-decoration-thickness: 2px; }
+
+:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; border-radius: 2px; }
+
+.hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.breakable { overflow-wrap: anywhere; }
+.lead { font-size: 20px; }
+.text, .note { max-width: calc(27 * var(--k)); margin-top: var(--k); }
+.text + .button { margin-top: var(--k); }
+.hint { color: var(--muted); font-size: 15px; }
+
+/* Przyciski i listy wyboru */
+
+.button {
+  height: calc(2 * var(--k));
+  padding: 0 calc(0.75 * var(--k));
+  border: 1.5px solid var(--frame);
+  border-radius: 4px;
+  background: var(--paper);
+  color: var(--text);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.button:hover { border-color: currentColor; }
+.button:active { transform: translateY(1px); }
+.button:disabled { color: var(--muted); border-color: var(--line); cursor: default; }
+.button.primary { border-color: var(--primary); background: var(--primary); color: var(--on-primary); }
+.button.primary:hover { box-shadow: inset 0 0 0 2px var(--on-primary); }
+.button.danger { color: var(--danger); }
+.button.quiet { border-color: transparent; }
+.button.quiet:hover { border-color: var(--frame); }
+
+.select { display: grid; grid-template-columns: calc(3 * var(--k)) 1fr; align-items: center; width: 100%; color: var(--muted); }
+[aria-busy="true"] { cursor: progress; }
+
+select, input:not([type="checkbox"], [type="radio"]) {
+  height: calc(2 * var(--k));
+  padding: 0 calc(0.5 * var(--k));
+  border: 1.5px solid var(--frame);
+  border-radius: 4px;
+  background: var(--paper);
+  color: var(--text);
+  font: inherit;
+}
+
+.toolbar, .actions, .pager { display: flex; flex-wrap: wrap; align-items: center; gap: calc(0.5 * var(--k)); }
+.toolbar { margin-top: var(--k); }
+
+/* Nagłówek strony */
+
+.top { display: flex; justify-content: space-between; align-items: center; height: calc(3 * var(--k)); }
+.brand { font-weight: 600; text-decoration: none; }
+
+/* Lista nawyków */
+
+.days { display: flex; }
+.head, .row { display: grid; grid-template-columns: calc(14 * var(--k)); }
+
+.head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  margin-top: var(--k);
+  background: var(--paper);
+}
+
+.head .stats { display: none; }
+.pager { height: calc(2 * var(--k)); }
+
+.date {
+  position: relative;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  width: calc(2 * var(--k));
+  height: calc(2 * var(--k));
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 17px;
+}
+
+.date.today { color: var(--text); font-weight: 600; }
+
+.circle, .hatch {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+.circle { stroke: var(--margin); stroke-width: 2; }
+.hatch { stroke: var(--pen); stroke-width: 4.6; }
+
+.rows { padding-top: var(--k); }
+.row { margin-bottom: var(--k); }
+
+.name { min-width: 0; padding-right: calc(0.5 * var(--k)); overflow-wrap: anywhere; }
+.name a { font-size: 18px; font-weight: 500; text-decoration-color: transparent; }
+.name a:hover { text-decoration-color: var(--pen); }
+.plan { display: block; color: var(--muted); font-size: 15px; }
+
+.row .stats { display: flex; gap: var(--k); font-size: 15px; }
+.stat-label { color: var(--muted); }
+.stat b { font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+/* Kratka dnia */
+
+.cell {
+  position: relative;
+  flex: none;
+  width: calc(2 * var(--k));
+  height: calc(2 * var(--k));
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+}
+
+button.cell { cursor: pointer; }
+
+button.cell::before {
+  content: "";
+  position: absolute;
+  inset: 2px;
+  border: 1.5px solid var(--frame);
+  border-radius: 3px;
+  background: var(--paper);
+}
+
+button.cell.off::before { border-color: transparent; background: none; }
+
+/* Dzień poza planem: sama kropka, ale nadal można go zaznaczyć. */
+button.cell.off:not([aria-pressed="true"])::after {
+  content: "";
+  position: absolute;
+  inset: calc(50% - 3px);
+  border-radius: 50%;
+  background: var(--frame);
+}
+
+button.cell.today::before { border-color: var(--text); border-width: 2.5px; }
+button.cell:hover::before { border-color: var(--pen); }
+.cell:focus-visible { z-index: 1; outline-offset: -1px; }
+
+.number {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.cell.empty .number { color: var(--muted); opacity: 0.65; }
+.cell.off .number { inset: 0 0 45%; font-size: 15px; }
+.cell.off:not([aria-pressed="true"]):has(.number)::after { inset: auto calc(50% - 3px) 8px; height: 6px; }
+
+[aria-pressed="true"] .number {
+  inset: 0;
+  color: var(--paper);
+  font-size: 17px;
+  font-weight: 700;
+  paint-order: stroke;
+  -webkit-text-stroke: 7px var(--pen);
+}
+
+/* Szczegóły nawyku */
+
+.back { margin-top: var(--k); height: var(--k); }
+.back + h1 { margin-top: 0; }
+.details { display: grid; gap: calc(2 * var(--k)); margin-top: calc(2 * var(--k)); }
+.month { display: grid; grid-template-columns: repeat(7, calc(2 * var(--k))); }
+.month .date { height: var(--k); }
+.calendar .pager { margin: var(--k) 0; }
+.charts { display: grid; gap: calc(2 * var(--k)); align-content: start; }
+
+.weeks { display: flex; margin-top: var(--k); }
+.weeks li { width: calc(2 * var(--k)); }
+.tower {
+  display: flex;
+  flex-direction: column-reverse;
+  height: calc(7 * var(--k));
+  border-bottom: 2px solid var(--text);
+}
+.brick { position: relative; width: var(--k); height: var(--k); flex: none; }
+.brick .hatch { stroke-width: 7; }
+.week-date { display: block; color: var(--muted); font-size: 14px; }
+
+.months { margin-top: var(--k); }
+.months li { display: grid; grid-template-columns: calc(4 * var(--k)) auto 1fr; align-items: center; }
+.bar {
+  width: calc(var(--count) * var(--k) / 4);
+  height: calc(var(--k) - 6px);
+  margin-right: calc(var(--count) / max(var(--count), 1) * 8px);
+  background: repeating-linear-gradient(115deg, var(--pen) 0 4px, transparent 4px 5.5px);
+}
+.months b { font-weight: 600; font-variant-numeric: tabular-nums; }
+
+/* Okna */
+
+.dialog {
+  width: min(calc(21 * var(--k)), calc(100vw - var(--k)));
+  max-height: calc(100dvh - var(--k));
+  padding: calc(0.75 * var(--k));
+  border: 2px solid var(--text);
+  border-radius: 6px;
+  background: var(--paper);
+  color: var(--text);
+}
+
+.dialog::backdrop { background: rgb(10 20 40 / 0.45); }
+.dialog p { margin-top: calc(0.5 * var(--k)); }
+.dialog .hint, .dialog .error { margin-top: 0; }
+.dialog input:not([type="checkbox"], [type="radio"]) { width: 100%; }
+.dialog input[type="date"] { max-width: calc(9 * var(--k)); }
+fieldset { min-width: 0; margin-top: calc(0.75 * var(--k)); }
+legend { padding: 0; }
+.field-label { display: block; margin-top: calc(0.75 * var(--k)); font-weight: 600; }
+legend.field-label { margin-top: 0; }
+.dialog .actions { margin-top: var(--k); }
+.error { color: var(--danger); font-weight: 500; }
+.error span { display: block; }
+[aria-invalid="true"]:not([type="checkbox"]) { border-color: var(--danger); }
+
+.choices { display: flex; flex-wrap: wrap; }
+.choice { position: relative; width: calc(2 * var(--k)); height: calc(2 * var(--k)); cursor: pointer; }
+.choice input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+
+.choice > span {
+  position: absolute;
+  inset: 2px;
+  display: grid;
+  place-items: center;
+  border: 1.5px solid var(--frame);
+  border-radius: 3px;
+  pointer-events: none;
+}
+
+.choice input:checked + span { border-color: var(--primary); background: var(--primary); color: var(--on-primary); font-weight: 600; }
+.choice.ink > span { border-color: transparent; }
+.choice.ink input:checked + span { border: 2.5px solid var(--text); background: none; }
+.choice.ink .hatch { inset: 3px; width: calc(100% - 6px); height: calc(100% - 6px); }
+.choice input:focus-visible + span { outline: 3px solid var(--primary); outline-offset: 2px; }
+
+/* Komunikat */
+
+.notice {
+  position: fixed;
+  z-index: 2;
+  bottom: var(--k);
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: calc(0.5 * var(--k));
+  width: max-content;
+  max-width: min(calc(27 * var(--k)), calc(100vw - var(--k)));
+  padding: 4px 4px 4px calc(0.75 * var(--k));
+  border: 2px solid var(--text);
+  border-radius: 6px;
+  background: var(--paper);
+  transform: translateX(-50%);
+  overflow-wrap: anywhere;
+}
+
+.notice[hidden] { display: none; }
+.notice.failed { border-color: var(--danger); color: var(--danger); }
+
+/* Średni i szeroki ekran */
+
+@media (min-width: 640px) {
+  .head, .row { grid-template-columns: calc(9 * var(--k)) auto 1fr; }
+  .row .stats, .head .stats { display: grid; justify-items: end; align-content: center; }
+  .row .stats { gap: 0; }
+  .row .stat:nth-child(n + 2), .head .stats span:nth-child(n + 2) { display: none; }
+  .row .stats { align-self: start; height: calc(2 * var(--k)); }
+  .row .stat-label { position: absolute; clip-path: inset(50%); }
+  .head .stats { color: var(--muted); font-size: 15px; }
+  .select { display: block; width: auto; }
+  .name { align-self: center; }
+  .pager .button { padding: 0 calc(0.5 * var(--k)); font-size: 16px; }
+}
+
+@media (min-width: 1080px) {
+  h1 { font-size: 40px; }
+  .head, .row { grid-template-columns: calc(10 * var(--k)) auto 1fr; }
+  .row .stats, .head .stats { grid-template-columns: repeat(3, 1fr); }
+  .row .stat:nth-child(n + 2), .head .stats span:nth-child(n + 2) { display: inline; }
+  .details { grid-template-columns: calc(14 * var(--k)) 1fr; gap: calc(3 * var(--k)); }
+  .bar { width: calc(var(--count) * var(--k) / 2); }
+}
+
+/* Ruch: kreska rysuje się jak pisakiem */
+
+@media (prefers-reduced-motion: no-preference) {
+  .fresh .hatch path, .intro .hatch path {
+    stroke-dasharray: 1;
+    animation: draw 0.35s ease-out backwards;
+  }
+  .intro .hatch path { animation-delay: calc(var(--i) * 35ms); }
+  @keyframes draw { from { stroke-dashoffset: 1; } }
+}

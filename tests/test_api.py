@@ -41,6 +41,16 @@ def test_docs_are_available(client):
     assert client.get("/openapi.json").json()["info"]["title"] == "Habit Tracker"
 
 
+def test_interface_is_served_with_its_modules(client):
+    page = client.get("/")
+    script = client.get("/static/app.js")
+
+    assert page.headers["content-type"].startswith("text/html")
+    assert "/static/app.js" in page.text
+    assert script.headers["content-type"].startswith("text/javascript")
+    assert script.headers["cache-control"] == "no-cache"
+
+
 def test_create_list_and_get_habit(client):
     assert client.get("/api/habits").json() == []
 

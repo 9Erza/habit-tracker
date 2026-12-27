@@ -1,6 +1,7 @@
 """Powłoka: HTTP, zegar, logowanie i zamiana wyników rdzenia na odpowiedzi."""
 
 import logging
+import mimetypes
 import re
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -12,8 +13,9 @@ from typing import Annotated
 
 from fastapi import Depends, FastAPI, Path, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.sse import EventSourceResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import AfterValidator, BaseModel, BeforeValidator, Field
 
 from app import db
@@ -56,6 +58,13 @@ from app.core import (
 )
 
 logger = logging.getLogger("uvicorn.error")
+
+STATIC = FilePath(__file__).parent / "static"
+# Bez tego przeglądarka mogłaby po aktualizacji mieszać stare i nowe pliki interfejsu.
+REVALIDATE = {"Cache-Control": "no-cache"}
+
+# Rejestr Windows potrafi przypisać .js typ text/plain, a wtedy przeglądarka odrzuca moduły.
+mimetypes.add_type("text/javascript", ".js")
 
 # Górna granica to największa liczba całkowita w SQLite.
 HabitId = Annotated[int, Path(ge=1, le=2**63 - 1)]
@@ -243,6 +252,13 @@ def summarize_all(
     return tuple(summarize(option.value, today) for option in found if isinstance(option, Some))
 
 
+class Assets(StaticFiles):
+    def file_response(self, *args, **kwargs):
+        response = super().file_response(*args, **kwargs)
+        response.headers.update(REVALIDATE)
+        return response
+
+
 def create_app(
     db_path: FilePath = FilePath("habits.db"), today: Callable[[], date] = date.today
 ) -> FastAPI:
@@ -252,6 +268,12 @@ def create_app(
     app.middleware("http")(log_request)
     app.add_exception_handler(DomainFailure, on_domain_failure)
     app.add_exception_handler(RequestValidationError, on_invalid_format)
+
+    app.mount("/static", Assets(directory=STATIC))
+
+    @app.get("/", include_in_schema=False)
+    def index() -> FileResponse:
+        return FileResponse(STATIC / "index.html", headers=REVALIDATE)
 
     def existing_history(habit_id: HabitId) -> History:
         return unwrap(require_history(habit_id, db.find_history(db_path, habit_id)))

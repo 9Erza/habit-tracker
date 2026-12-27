@@ -1,101 +1,65 @@
 # Habit Tracker
 
-Dziennik codziennych nawyków: aplikacja internetowa z REST API (FastAPI, SQLite), napisana w stylu funkcyjnym.
-Projekt semestralny z przedmiotu „Programowanie aplikacji internetowych w językach funkcyjnych”.
+A daily habit journal that runs on your own computer. You pick the weekdays for each habit, colour in a box when you do it, and see your streaks and statistics. The interface is in Polish.
 
-![Otwarty zeszyt: po lewej plan na dziś, po prawej nawyki z kratkami kolejnych dni, seriami i sumami](docs/lista.jpg)
+![Today's plan on the left page, the habit table with the last 14 days, streaks and totals on the right](docs/screenshots/today-light.jpg)
 
-## Funkcje
+|Dark theme|Habit details|Phone|
+|---|---|---|
+|![The same view in the dark theme](docs/screenshots/today-dark.jpg)|![Streak, calendar, weekly and monthly charts](docs/screenshots/details-light.jpg)|![Today's plan on a phone](docs/screenshots/mobile.jpg)|
 
-- zakładanie, edycja i usuwanie nawyków, z wyborem dni tygodnia i koloru pisaka
-- zaznaczanie i cofanie wykonania jednym kliknięciem, także za minione dni
-- obecna i najdłuższa seria, liczone według planu nawyku
-- kalendarz miesiąca oraz wykonania w tygodniach i miesiącach
-- filtrowanie i sortowanie listy, jasny i ciemny motyw, obsługa klawiaturą, układ na telefon
+## Features
 
-Aplikacja obsługuje jednego lokalnego użytkownika i działa bez internetu. Nie ma logowania, więc nie wystawiaj jej publicznie.
+- habits with a weekday schedule and a pen colour
+- one click to mark or unmark a day, including past days
+- current and longest streak, counted over scheduled days only
+- month calendar, weekly and monthly charts
+- filtering, sorting, light and dark theme, keyboard support, phone layout
 
-## Technologie
+It serves one local user and has no login, so do not expose it to the internet.
 
-Python, FastAPI, Uvicorn, Pydantic i wbudowany `sqlite3`. Interfejs to HTML, CSS i JavaScript bez bibliotek i bez kroku budowania.
-Testy: pytest, Hypothesis i coverage.
+## Run it
 
-## Wymagania
+You need [uv](https://docs.astral.sh/uv/). It downloads Python 3.14 if you do not have it.
 
-- Python 3.14
-- [uv](https://docs.astral.sh/uv/)
-
-## Instalacja
-
-```powershell
-uv sync --frozen
 ```
-
-## Uruchomienie
-
-```powershell
+git clone https://github.com/9Erza/habit-tracker.git
+cd habit-tracker
+uv sync --frozen
 uv run uvicorn app.main:create_app --factory
 ```
 
-- Aplikacja: <http://127.0.0.1:8000/>
-- Swagger UI: <http://127.0.0.1:8000/docs> (pobiera skrypty z CDN, więc wymaga internetu)
-- OpenAPI: <http://127.0.0.1:8000/openapi.json>
+- app: <http://127.0.0.1:8000/>
+- API documentation: <http://127.0.0.1:8000/docs> (this page needs internet access, the app does not)
 
-Baza `habits.db` powstaje w bieżącym katalogu. Baza z wcześniejszej wersji zostanie uzupełniona o nowe kolumny bez utraty danych. Serwer zatrzymuje Ctrl+C.
+Your data stays in `habits.db` in the current folder. Stop the server with Ctrl+C.
 
-## Endpointy
+## Tests
 
-|Metoda|Ścieżka|Działanie|Kody|
-|---|---|---|---|
-|GET|`/api/today`|bieżąca data serwera|200|
-|POST|`/api/habits`|dodaje nawyk|201, 422|
-|GET|`/api/habits`|lista nawyków|200|
-|GET|`/api/habits/{habit_id}`|jeden nawyk|200, 404, 422|
-|PUT|`/api/habits/{habit_id}`|zmienia nawyk|200, 404, 422|
-|DELETE|`/api/habits/{habit_id}`|usuwa nawyk razem z wpisami|200, 404, 422|
-|POST|`/api/habits/{habit_id}/entries`|zaznacza wykonanie|201, 404, 409, 422|
-|DELETE|`/api/habits/{habit_id}/entries/{day}`|cofa wykonanie|200, 404, 422|
-|GET|`/api/habits/{habit_id}/summary`|serie i liczba wykonań|200, 404, 422|
-|GET|`/api/habits/{habit_id}/months`|liczba wykonań w miesiącach|200, 404, 422|
-|GET|`/api/summary`|podsumowania wszystkich nawyków, liczone współbieżnie|200|
-|GET|`/api/habits/{habit_id}/entries`|**SSE**: historia dzień po dniu|200, 404, 422|
-|GET|`/api/habits/{habit_id}/weeks`|**SSE**: liczba wykonań w tygodniach ISO|200, 404, 422|
-
-Przykładowy nawyk: `{"name": "Basen", "start": "2026-12-01", "weekdays": [1, 3, 5], "ink": "teal"}`.
-Pola `weekdays` (1 to poniedziałek) i `ink` można pominąć. Przykładowy wpis: `{"day": "2026-12-27"}`.
-Błędy mają postać `{"errors": [{"code": "...", "message": "..."}]}`.
-
-Seria to kolejne wykonania w zaplanowanych dniach. Dzień, który jeszcze trwa, jej nie zeruje.
-Wykonanie poza planem liczy się do sumy, ale nie do serii. Zmiana planu przelicza serie także wstecz.
-
-### Strumienie SSE
-
-Strumień wysyła kolejno zapisane dane i się kończy. Nie czeka na przyszłe zmiany.
-
-```powershell
-curl.exe -N http://127.0.0.1:8000/api/habits/1/entries
 ```
-
-## Testy i pokrycie
-
-```powershell
 uv run coverage run -m pytest
+uv run coverage report -m
 ```
 
-```powershell
-uv run coverage report -m --include=app/core.py
-```
+The suite covers the Python code with unit, property-based (Hypothesis) and API tests. There are no automated tests for the JavaScript.
 
-## Budowa
+## How it is built
 
-- `app/core.py`: czysty rdzeń, czyli typy, walidacja, serie i statystyki
-- `app/db.py`: SQLite, mapowanie na niemutowalne rekordy, transakcje
-- `app/main.py`: HTTP, zegar, logowanie, zamiana błędów na kody odpowiedzi
-- `app/static/`: interfejs. `api.js` rozmawia z serwerem, `dates.js` liczy na datach, `views.js` i `forms.js` budują widoki, `app.js` trzyma stan
+Python, FastAPI and the built-in `sqlite3`. The interface is plain HTML, CSS and JavaScript with no build step.
 
-Rdzeń nie zna HTTP, bazy ani zegara. Interfejs nie powiela reguł: serie i statystyki zawsze liczy serwer.
+The code follows the "functional core, imperative shell" style:
 
-## Licencje zasobów
+- `app/core.py` is the core: immutable types, validation, streaks and statistics as pure functions. Errors are returned as values.
+- `app/db.py` handles SQLite, transactions and mapping rows to the core types.
+- `app/main.py` handles HTTP, the clock, logging and turning errors into status codes.
+- `app/static/` is the interface. It never recalculates streaks, it asks the API.
 
-Krój pisma [Signika](https://github.com/googlefonts/Signika) jest dołączony na licencji SIL OFL 1.1 (`app/static/fonts/OFL.txt`).
-Rysunki i ikona powstały dla tego projektu.
+The API has 13 operations. Two of them stream their results as Server-Sent Events: `/api/habits/{habit_id}/entries` and `/api/habits/{habit_id}/weeks`.
+
+## About
+
+This is a university project for a course on web programming in functional languages. The code was written by an AI assistant (Claude) under the author's direction and reviewed with other AI tools.
+
+## License
+
+The code is available under the [MIT License](LICENSE). The bundled [Signika](https://github.com/googlefonts/Signika) font has its own license, [SIL OFL 1.1](app/static/fonts/OFL.txt).

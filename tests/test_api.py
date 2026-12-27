@@ -1,10 +1,161 @@
+import logging
+from datetime import date
+
+import pytest
 from fastapi.testclient import TestClient
 
 from app.main import create_app
 
+TODAY = date(2027, 1, 5)
+HABIT = {"name": "Czytanie", "start": "2027-01-01"}
 
-def test_app_serves_openapi_and_docs():
-    client = TestClient(create_app())
 
-    assert client.get("/openapi.json").json()["info"]["title"] == "Habit Tracker"
+@pytest.fixture
+def client(tmp_path):
+    return TestClient(create_app(tmp_path / "test.db", lambda: TODAY))
+
+
+@pytest.fixture
+def habit_url(client):
+    habit = client.post("/api/habits", json=HABIT).json()
+    return f"/api/habits/{habit['id']}"
+
+
+def mark(client, habit_url, *days):
+    for day in days:
+        response = client.post(f"{habit_url}/entries", json={"day": day})
+        assert response.status_code == 201
+
+
+def codes(response):
+    return [error["code"] for error in response.json()["errors"]]
+
+
+def test_docs_are_available(client):
     assert client.get("/docs").status_code == 200
+    assert client.get("/openapi.json").json()["info"]["title"] == "Habit Tracker"
+
+
+def test_create_list_and_get_habit(client):
+    assert client.get("/api/habits").json() == []
+
+    created = client.post("/api/habits", json=HABIT)
+
+    assert created.status_code == 201
+    assert created.json() == {"id": 1, **HABIT}
+    assert client.get("/api/habits").json() == [created.json()]
+    assert client.get("/api/habits/1").json() == created.json()
+
+
+def test_blank_name_and_future_start_are_reported_together(client):
+    response = client.post("/api/habits", json={"name": " ", "start": "2027-01-06"})
+
+    assert response.status_code == 422
+    assert codes(response) == ["BlankName", "StartInFuture"]
+    assert client.get("/api/habits").json() == []
+
+
+def test_mark_summarize_and_unmark(client, habit_url):
+    mark(client, habit_url, "2027-01-02", "2027-01-04", "2027-01-05")
+    summary = client.get(f"{habit_url}/summary").json()
+    assert summary == {
+        "habit": {"id": 1, **HABIT},
+        "streak_length": 2,
+        "streak_since": "2027-01-04",
+        "total": 3,
+    }
+
+    removed = client.delete(f"{habit_url}/entries/2027-01-04")
+
+    assert (removed.status_code, removed.json()) == (200, {"habit_id": 1, "day": "2027-01-04"})
+    summary = client.get(f"{habit_url}/summary").json()
+    assert (summary["streak_length"], summary["total"]) == (1, 2)
+
+
+def test_summary_without_entries(client, habit_url):
+    summary = client.get(f"{habit_url}/summary").json()
+
+    assert (summary["streak_length"], summary["streak_since"], summary["total"]) == (0, None, 0)
+
+
+def test_delete_habit(client, habit_url):
+    mark(client, habit_url, "2027-01-05")
+
+    deleted = client.delete(habit_url)
+
+    assert (deleted.status_code, deleted.json()) == (200, {"id": 1, **HABIT})
+    assert client.get(habit_url).status_code == 404
+
+
+def test_duplicate_day_is_a_conflict(client, habit_url):
+    mark(client, habit_url, "2027-01-05")
+
+    response = client.post(f"{habit_url}/entries", json={"day": "2027-01-05"})
+
+    assert (response.status_code, codes(response)) == (409, ["EntryAlreadyExists"])
+    assert client.get(f"{habit_url}/summary").json()["total"] == 1
+
+
+@pytest.mark.parametrize(
+    ("day", "code"), [("2026-12-31", "DayBeforeStart"), ("2027-01-06", "DayInFuture")]
+)
+def test_day_outside_allowed_range(client, habit_url, day, code):
+    response = client.post(f"{habit_url}/entries", json={"day": day})
+
+    assert (response.status_code, codes(response)) == (422, [code])
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        ("GET", "/api/habits/9", None),
+        ("DELETE", "/api/habits/9", None),
+        ("GET", "/api/habits/9/summary", None),
+        ("POST", "/api/habits/9/entries", {"day": "2027-01-05"}),
+        ("DELETE", "/api/habits/9/entries/2027-01-05", None),
+    ],
+)
+def test_unknown_habit(client, method, path, body):
+    response = client.request(method, path, json=body)
+
+    assert (response.status_code, codes(response)) == (404, ["HabitNotFound"])
+
+
+def test_unmarking_missing_day(client, habit_url):
+    response = client.delete(f"{habit_url}/entries/2027-01-05")
+
+    assert (response.status_code, codes(response)) == (404, ["EntryNotFound"])
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        ("POST", "/api/habits", {"name": "Czytanie", "start": "wczoraj"}),
+        ("POST", "/api/habits", {}),
+        ("GET", "/api/habits/abc", None),
+        ("GET", f"/api/habits/{2**63}", None),
+        ("DELETE", "/api/habits/1/entries/2027-02-30", None),
+    ],
+)
+def test_invalid_format_uses_common_error_shape(client, habit_url, method, path, body):
+    response = client.request(method, path, json=body)
+
+    assert response.status_code == 422
+    assert set(codes(response)) == {"InvalidFormat"}
+
+
+def test_name_with_broken_unicode_is_rejected(client):
+    response = client.post(
+        "/api/habits",
+        content=r'{"name": "\ud800", "start": "2027-01-01"}',
+        headers={"Content-Type": "application/json"},
+    )
+
+    assert (response.status_code, codes(response)) == (422, ["InvalidFormat"])
+
+
+def test_requests_are_logged(client, caplog):
+    with caplog.at_level(logging.INFO, logger="uvicorn.error"):
+        client.get("/api/habits")
+
+    assert "GET /api/habits 200" in caplog.text

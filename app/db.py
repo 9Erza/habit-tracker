@@ -75,7 +75,7 @@ def insert_entry(conn: sqlite3.Connection, entry: Entry) -> Result[Entry]:
         "INSERT INTO entries (habit_id, day) VALUES (?, ?) ON CONFLICT DO NOTHING",
         (entry.habit_id, entry.day.isoformat()),
     ).rowcount
-    return Ok(entry) if inserted else Err((EntryAlreadyExists(entry),))
+    return Ok(entry) if inserted else Err(EntryAlreadyExists(entry))
 
 
 def add_habit(path: Path, new: NewHabit) -> Habit:
@@ -117,7 +117,7 @@ def delete_entry(path: Path, entry: Entry) -> Result[Entry]:
             "DELETE FROM entries WHERE habit_id = ? AND day = ?",
             (entry.habit_id, entry.day.isoformat()),
         ).rowcount
-        return Ok(entry) if deleted else Err((EntryNotFound(entry),))
+        return Ok(entry) if deleted else Err(EntryNotFound(entry))
 
 
 def load_days(path: Path, habit_id: int) -> frozenset[date]:

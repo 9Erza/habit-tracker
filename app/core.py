@@ -2,8 +2,8 @@
 
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from datetime import date, timedelta
-from itertools import count, groupby, takewhile
+from datetime import date
+from itertools import groupby
 
 NAME_LIMIT = 60
 
@@ -37,7 +37,7 @@ class WeekCount:
     count: int
 
 
-# Seria: nieaktywna nie ma ani długości, ani daty początku
+# Seria: brak serii nie ma dni, a istniejąca zawsze ma pierwszy dzień, więc jej długość jest dodatnia
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,17 +46,20 @@ class NoStreak:
 
 
 @dataclass(frozen=True, slots=True)
-class ActiveStreak:
-    length: int
+class DayRun:
     since: date
+    next_days: tuple[date, ...] = ()
 
-    def __post_init__(self) -> None:
-        # Naruszenie to błąd programisty, a nie błąd dziedziny.
-        if self.length < 1:
-            raise ValueError("Aktywna seria musi mieć dodatnią długość")
+    @property
+    def length(self) -> int:
+        return 1 + len(self.next_days)
+
+    @property
+    def until(self) -> date:
+        return self.next_days[-1] if self.next_days else self.since
 
 
-type Streak = NoStreak | ActiveStreak
+type Streak = NoStreak | DayRun
 
 
 @dataclass(frozen=True, slots=True)
@@ -145,11 +148,12 @@ class Ok[T]:
 
 @dataclass(frozen=True, slots=True)
 class Err:
-    errors: tuple[DomainError, ...]
+    first: DomainError
+    rest: tuple[DomainError, ...] = ()
 
-    def __post_init__(self) -> None:
-        if not self.errors:
-            raise ValueError("Err musi zawierać co najmniej jeden błąd")
+    @property
+    def errors(self) -> tuple[DomainError, ...]:
+        return (self.first, *self.rest)
 
 
 type Result[T] = Ok[T] | Err
@@ -182,15 +186,18 @@ def start_errors(start: date, today: date) -> tuple[DomainError, ...]:
 def validate_habit(name: str, start: date, today: date) -> Result[NewHabit]:
     """Zbiera błędy nazwy i daty zamiast kończyć na pierwszym."""
     trimmed = name.strip()
-    errors = name_errors(trimmed) + start_errors(start, today)
-    return Err(errors) if errors else Ok(NewHabit(trimmed, start))
+    match name_errors(trimmed) + start_errors(start, today):
+        case (first, *rest):
+            return Err(first, tuple(rest))
+        case _:
+            return Ok(NewHabit(trimmed, start))
 
 
 def validate_day(habit: Habit, day: date, today: date) -> Result[Entry]:
     if day < habit.start:
-        return Err((DayBeforeStart(day, habit.start),))
+        return Err(DayBeforeStart(day, habit.start))
     if day > today:
-        return Err((DayInFuture(day),))
+        return Err(DayInFuture(day))
     return Ok(Entry(habit.id, day))
 
 
@@ -199,20 +206,27 @@ def require_habit(habit_id: int, found: Option[Habit]) -> Result[Habit]:
         case Some(habit):
             return Ok(habit)
         case Nothing():
-            return Err((HabitNotFound(habit_id),))
+            return Err(HabitNotFound(habit_id))
 
 
 # Statystyki
 
 
+def day_runs(days: frozenset[date]) -> tuple[DayRun, ...]:
+    """Dzieli dni na serie: w ciągu kolejnych dni różnica numeru dnia i pozycji jest stała."""
+    numbered = enumerate(sorted(days))
+    groups = groupby(numbered, key=lambda pair: pair[1].toordinal() - pair[0])
+    runs = (tuple(day for _, day in group) for _, group in groups)
+    return tuple(DayRun(first, tuple(rest)) for first, *rest in runs)
+
+
 def current_streak(days: frozenset[date], today: date) -> Streak:
-    """Liczy kolejne dni wstecz od dziś albo od wczoraj, jeśli dziś jeszcze nie ma wpisu."""
-    last = today if today in days else today - timedelta(days=1)
-    backwards = (last - timedelta(days=n) for n in count())
-    length = sum(1 for _ in takewhile(days.__contains__, backwards))
-    if length == 0:
-        return NoStreak()
-    return ActiveStreak(length, since=last - timedelta(days=length - 1))
+    """Ostatnia seria, o ile kończy się dziś albo wczoraj. Trwający dzień jej nie zeruje."""
+    match day_runs(frozenset(day for day in days if day <= today)):
+        case (*_, last) if (today - last.until).days <= 1:
+            return last
+        case _:
+            return NoStreak()
 
 
 def weekly_counts(days: frozenset[date]) -> Iterator[WeekCount]:

@@ -4,7 +4,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from app.core import (
-    ActiveStreak,
+    DayRun,
     NewHabit,
     NoStreak,
     Ok,
@@ -30,16 +30,19 @@ def test_streak_has_exactly_the_length_before_the_gap(length, last, data):
     # Dzień last + length to luka. Przy pustej serii wolne muszą być dziś i wczoraj.
     older = data.draw(days_ago(max(last + length + 1, 2)))
 
-    expected = ActiveStreak(length, day_ago(last + length - 1)) if length else NoStreak()
-    assert current_streak(streak | older, TODAY) == expected
+    result = current_streak(streak | older, TODAY)
+    if length == 0:
+        assert result == NoStreak()
+    else:
+        assert (result.length, result.since) == (length, min(streak))
 
 
 @given(days_ago(1))
 def test_marking_today_extends_streak_by_one(past):
     def length(days):
         match current_streak(days, TODAY):
-            case ActiveStreak(length=n):
-                return n
+            case DayRun() as run:
+                return run.length
             case NoStreak():
                 return 0
 

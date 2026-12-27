@@ -1,6 +1,7 @@
 """Powłoka: HTTP, zegar, logowanie i zamiana wyników rdzenia na odpowiedzi."""
 
 import logging
+import re
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
@@ -12,15 +13,15 @@ from fastapi import Depends, FastAPI, Path, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.sse import EventSourceResponse
-from pydantic import AfterValidator, BaseModel
+from pydantic import AfterValidator, BaseModel, BeforeValidator
 
 from app import db
 from app.core import (
     NAME_LIMIT,
-    ActiveStreak,
     BlankName,
     DayBeforeStart,
     DayInFuture,
+    DayRun,
     DomainError,
     Entry,
     EntryAlreadyExists,
@@ -47,6 +48,16 @@ logger = logging.getLogger("uvicorn.error")
 HabitId = Annotated[int, Path(ge=1, le=2**63 - 1)]
 
 
+def iso_date_text(value: object) -> object:
+    # Pydantic przyjąłby też liczby i znaczniki czasu, np. 0 jako 1970-01-01.
+    if isinstance(value, str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
+        return value
+    raise ValueError("oczekiwano daty w formacie RRRR-MM-DD")
+
+
+IsoDate = Annotated[date, BeforeValidator(iso_date_text)]
+
+
 def encodable(text: str) -> str:
     # JSON dopuszcza samotne surogaty, których SQLite nie zapisze. UnicodeEncodeError daje tu 422.
     text.encode()
@@ -55,11 +66,11 @@ def encodable(text: str) -> str:
 
 class HabitIn(BaseModel):
     name: Annotated[str, AfterValidator(encodable)]
-    start: date
+    start: IsoDate
 
 
 class EntryIn(BaseModel):
-    day: date
+    day: IsoDate
 
 
 class SummaryOut(BaseModel):
@@ -89,8 +100,8 @@ def unwrap[T](result: Result[T]) -> T:
     match result:
         case Ok(value):
             return value
-        case Err(errors):
-            raise DomainFailure(errors)
+        case Err() as failure:
+            raise DomainFailure(failure.errors)
 
 
 def status_of(error: DomainError) -> int:
@@ -155,8 +166,8 @@ async def log_request(request: Request, call_next):
 
 def to_summary_out(summary: Summary) -> SummaryOut:
     match summary.streak:
-        case ActiveStreak(length, since):
-            streak_length, streak_since = length, since
+        case DayRun() as run:
+            streak_length, streak_since = run.length, run.since
         case NoStreak():
             streak_length, streak_since = 0, None
     return SummaryOut(
@@ -218,7 +229,7 @@ def create_app(
         return unwrap(db.add_entry(db_path, habit_id, body.day, today()))
 
     @app.delete("/api/habits/{habit_id}/entries/{day}", responses=errors_doc(404, 422))
-    def unmark_day(habit: ExistingHabit, day: date) -> Entry:
+    def unmark_day(habit: ExistingHabit, day: IsoDate) -> Entry:
         return unwrap(db.delete_entry(db_path, Entry(habit.id, day)))
 
     @app.get("/api/habits/{habit_id}/summary", responses=errors_doc(404, 422))

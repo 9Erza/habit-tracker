@@ -7,7 +7,7 @@ import anyio
 import pytest
 from fastapi.testclient import TestClient
 
-from app.core import ActiveStreak, Habit, Summary
+from app.core import DayRun, Habit, Summary
 from app.main import create_app, summarize_all
 
 TODAY = date(2027, 1, 5)
@@ -150,6 +150,65 @@ def test_invalid_format_uses_common_error_shape(client, habit_url, method, path,
     assert set(codes(response)) == {"InvalidFormat"}
 
 
+BAD_DATES = [
+    0,
+    -86400,
+    True,
+    None,
+    "0",
+    "86400",
+    "20270105",
+    "2027-1-5",
+    " 2027-01-05 ",
+    "2027-01-05\n",
+    "2027-01-05T00:00:00",
+    "2027-02-29",
+    "٢٠٢٧-٠١-٠٥",
+]
+
+
+@pytest.mark.parametrize("value", BAD_DATES)
+def test_only_iso_dates_are_accepted_in_json(client, habit_url, value):
+    habit = client.post("/api/habits", json={"name": "Czytanie", "start": value})
+    entry = client.post(f"{habit_url}/entries", json={"day": value})
+
+    assert (habit.status_code, codes(habit)) == (422, ["InvalidFormat"])
+    assert (entry.status_code, codes(entry)) == (422, ["InvalidFormat"])
+
+
+def test_malformed_day_in_path_removes_nothing(client):
+    habit = client.post("/api/habits", json={"name": "Czytanie", "start": "1970-01-01"}).json()
+    url = f"/api/habits/{habit['id']}"
+    mark(client, url, "1970-01-01")
+
+    for value in ("0", "1970-01-01T00:00:00", "19700101"):
+        response = client.delete(f"{url}/entries/{value}")
+        assert (response.status_code, codes(response)) == (422, ["InvalidFormat"])
+
+    assert client.get(f"{url}/summary").json()["total"] == 1
+    assert client.delete(f"{url}/entries/1970-01-01").status_code == 200
+
+
+def test_leap_day_is_accepted(client):
+    response = client.post("/api/habits", json={"name": "Czytanie", "start": "2024-02-29"})
+
+    assert (response.status_code, response.json()["start"]) == (201, "2024-02-29")
+
+
+def test_dates_stay_described_in_openapi(client):
+    schemas = client.get("/openapi.json").json()["components"]["schemas"]
+
+    assert schemas["HabitIn"]["properties"]["start"]["format"] == "date"
+    assert schemas["EntryIn"]["properties"]["day"]["format"] == "date"
+
+
+def test_too_long_name_is_explained(client):
+    response = client.post("/api/habits", json={**HABIT, "name": "x" * 61})
+
+    assert (response.status_code, codes(response)) == (422, ["NameTooLong"])
+    assert "61" in response.json()["errors"][0]["message"]
+
+
 def test_name_with_broken_unicode_is_rejected(client):
     response = client.post(
         "/api/habits",
@@ -242,7 +301,7 @@ def test_habits_are_summarized_concurrently():
         return frozenset({TODAY})
 
     assert summarize_all(habits, load_days, TODAY) == tuple(
-        Summary(habit, ActiveStreak(1, TODAY), 1) for habit in habits
+        Summary(habit, DayRun(TODAY), 1) for habit in habits
     )
 
 

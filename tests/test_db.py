@@ -1,4 +1,5 @@
 import sqlite3
+from contextlib import closing
 from datetime import date
 
 import pytest
@@ -119,3 +120,9 @@ def test_foreign_keys_are_enforced(path):
     with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY"):
         with db.transaction(path) as conn:
             db.insert_entry(conn, Entry(99, TODAY))
+
+
+def test_transaction_locks_out_other_writers_from_its_first_read(path):
+    with db.transaction(path), closing(sqlite3.connect(path, timeout=0)) as other:
+        with pytest.raises(sqlite3.OperationalError, match="locked"):
+            other.execute("BEGIN IMMEDIATE")

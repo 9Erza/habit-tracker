@@ -1,10 +1,14 @@
+import json
 import logging
 from datetime import date
+from threading import Barrier
 
+import anyio
 import pytest
 from fastapi.testclient import TestClient
 
-from app.main import create_app
+from app.core import ActiveStreak, Habit, Summary
+from app.main import create_app, summarize_all
 
 TODAY = date(2027, 1, 5)
 HABIT = {"name": "Czytanie", "start": "2027-01-01"}
@@ -111,6 +115,8 @@ def test_day_outside_allowed_range(client, habit_url, day, code):
         ("GET", "/api/habits/9", None),
         ("DELETE", "/api/habits/9", None),
         ("GET", "/api/habits/9/summary", None),
+        ("GET", "/api/habits/9/entries", None),
+        ("GET", "/api/habits/9/weeks", None),
         ("POST", "/api/habits/9/entries", {"day": "2027-01-05"}),
         ("DELETE", "/api/habits/9/entries/2027-01-05", None),
     ],
@@ -152,6 +158,92 @@ def test_name_with_broken_unicode_is_rejected(client):
     )
 
     assert (response.status_code, codes(response)) == (422, ["InvalidFormat"])
+
+
+def events(response):
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+    lines = response.text.splitlines()
+    return [json.loads(line.removeprefix("data: ")) for line in lines if line]
+
+
+def test_entries_are_streamed_in_order(client, habit_url):
+    mark(client, habit_url, "2027-01-05", "2027-01-01", "2027-01-03")
+
+    assert events(client.get(f"{habit_url}/entries")) == [
+        {"habit_id": 1, "day": "2027-01-01"},
+        {"habit_id": 1, "day": "2027-01-03"},
+        {"habit_id": 1, "day": "2027-01-05"},
+    ]
+
+
+def test_weeks_are_streamed_with_iso_year(client, habit_url):
+    mark(client, habit_url, "2027-01-04", "2027-01-01", "2027-01-05")
+
+    assert events(client.get(f"{habit_url}/weeks")) == [
+        {"year": 2026, "week": 53, "count": 1},
+        {"year": 2027, "week": 1, "count": 2},
+    ]
+
+
+@pytest.mark.parametrize("stream", ["entries", "weeks"])
+def test_stream_of_empty_history_has_no_events(client, habit_url, stream):
+    assert events(client.get(f"{habit_url}/{stream}")) == []
+
+
+@pytest.mark.parametrize("stream", ["entries", "weeks"])
+def test_each_event_is_sent_separately(client, habit_url, stream):
+    # TestClient skleja odpowiedź, więc tu czytamy komunikaty wysyłane przez aplikację ASGI.
+    mark(client, habit_url, "2027-01-01", "2027-01-05")
+    messages = []
+
+    async def receive():
+        await anyio.sleep_forever()
+
+    async def send(message):
+        messages.append(message)
+
+    scope = {
+        "type": "http",
+        "method": "GET",
+        "path": f"{habit_url}/{stream}",
+        "query_string": b"",
+        "headers": [],
+    }
+    anyio.run(client.app, scope, receive, send)
+
+    chunks = [m["body"] for m in messages if m["type"] == "http.response.body" and m["body"]]
+    assert [chunk.count(b"data: ") for chunk in chunks] == [1, 1]
+
+
+def test_summary_of_all_habits(client, habit_url):
+    client.post("/api/habits", json={**HABIT, "name": "Bieganie"})
+    mark(client, habit_url, "2027-01-04", "2027-01-05")
+
+    summaries = client.get("/api/summary").json()
+
+    assert [(s["habit"]["name"], s["streak_length"], s["total"]) for s in summaries] == [
+        ("Czytanie", 2, 2),
+        ("Bieganie", 0, 0),
+    ]
+
+
+def test_summary_without_habits(client):
+    assert client.get("/api/summary").json() == []
+
+
+def test_habits_are_summarized_concurrently():
+    # Bariera przepuszcza dopiero dwa wątki naraz. Wykonanie po kolei skończyłoby się wyjątkiem.
+    barrier = Barrier(2, timeout=5)
+    habits = (Habit(1, "Czytanie", TODAY), Habit(2, "Bieganie", TODAY))
+
+    def load_days(habit_id):
+        barrier.wait()
+        return frozenset({TODAY})
+
+    assert summarize_all(habits, load_days, TODAY) == tuple(
+        Summary(habit, ActiveStreak(1, TODAY), 1) for habit in habits
+    )
 
 
 def test_requests_are_logged(client, caplog):

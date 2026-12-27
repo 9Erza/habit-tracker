@@ -1,7 +1,8 @@
 """Powłoka: HTTP, zegar, logowanie i zamiana wyników rdzenia na odpowiedzi."""
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from pathlib import Path as FilePath
 from time import perf_counter
@@ -10,6 +11,7 @@ from typing import Annotated
 from fastapi import Depends, FastAPI, Path, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from fastapi.sse import EventSourceResponse
 from pydantic import AfterValidator, BaseModel
 
 from app import db
@@ -32,9 +34,11 @@ from app.core import (
     Result,
     StartInFuture,
     Summary,
+    WeekCount,
     require_habit,
     summarize,
     validate_habit,
+    weekly_counts,
 )
 
 logger = logging.getLogger("uvicorn.error")
@@ -163,6 +167,14 @@ def to_summary_out(summary: Summary) -> SummaryOut:
     )
 
 
+def summarize_all(
+    habits: tuple[Habit, ...], load_days: Callable[[int], frozenset[date]], today: date
+) -> tuple[Summary, ...]:
+    """Każdy nawyk jest liczony w osobnym zadaniu, które czyta własne dane i zwraca nową wartość."""
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        return tuple(pool.map(lambda habit: summarize(habit, load_days(habit.id), today), habits))
+
+
 def create_app(
     db_path: FilePath = FilePath("habits.db"), today: Callable[[], date] = date.today
 ) -> FastAPI:
@@ -212,5 +224,29 @@ def create_app(
     @app.get("/api/habits/{habit_id}/summary", responses=errors_doc(404, 422))
     def get_summary(habit: ExistingHabit, days: History) -> SummaryOut:
         return to_summary_out(summarize(habit, days, today()))
+
+    @app.get("/api/summary")
+    def get_all_summaries() -> list[SummaryOut]:
+        reference_day = today()
+        summaries = summarize_all(
+            db.list_habits(db_path), lambda habit_id: db.load_days(db_path, habit_id), reference_day
+        )
+        return list(map(to_summary_out, summaries))
+
+    @app.get(
+        "/api/habits/{habit_id}/entries",
+        response_class=EventSourceResponse,
+        responses=errors_doc(404, 422),
+    )
+    def stream_entries(habit: ExistingHabit, days: History) -> Iterator[Entry]:
+        yield from (Entry(habit.id, day) for day in sorted(days))
+
+    @app.get(
+        "/api/habits/{habit_id}/weeks",
+        response_class=EventSourceResponse,
+        responses=errors_doc(404, 422),
+    )
+    def stream_weeks(days: History) -> Iterator[WeekCount]:
+        yield from weekly_counts(days)
 
     return app

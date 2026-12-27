@@ -599,13 +599,19 @@ input[aria-invalid="true"]:not([type="checkbox"]) { border-color: var(--danger);
   color: var(--paper);
   box-shadow: 0 6px 24px rgb(0 0 0 / 0.3);
   transform: translateX(-50%);
-  overflow-wrap: anywhere;
 }
 
+#notice-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+
 .notice[hidden] { display: none; }
-.notice .button { background: none; color: inherit; }
+.notice .button { flex: none; white-space: nowrap; background: none; color: inherit; }
 .notice :focus-visible { outline-color: var(--paper); }
 .notice.failed { background: var(--danger); }
+
+/* Na małym ekranie komunikat u dołu zasłaniałby przycisk dodawania. */
+@media (max-width: 639px), (max-height: 600px) {
+  .notice { top: 12px; bottom: auto; }
+}
 
 [aria-busy="true"] { cursor: progress; }
 

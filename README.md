@@ -97,5 +97,5 @@ Rdzeń nie zna HTTP, bazy ani zegara. Interfejs nie powiela reguł: serie i stat
 
 ## Licencje zasobów
 
-Krój pisma [Signika](https://github.com/google/fonts/tree/main/ofl/signika) jest dołączony na licencji SIL OFL 1.1 (`app/static/fonts/OFL.txt`).
+Krój pisma [Signika](https://github.com/googlefonts/Signika) jest dołączony na licencji SIL OFL 1.1 (`app/static/fonts/OFL.txt`).
 Rysunki i ikona powstały dla tego projektu.

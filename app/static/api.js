@@ -41,10 +41,12 @@ const request = async (method, path, body) => {
 // Strumienie serwera są skończone. EventSource łączyłby się po końcu ponownie, dlatego fetch.
 async function* events(path) {
   const response = await send("GET", path);
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
   let buffer = "";
   try {
-    for await (const text of response.body.pipeThrough(new TextDecoderStream())) {
-      const lines = (buffer + text).split(/\r?\n/);
+    // Pętla z read(), bo Safari długo nie obsługiwało "for await" na strumieniach.
+    for (let part = await reader.read(); !part.done; part = await reader.read()) {
+      const lines = (buffer + part.value).split(/\r?\n/);
       buffer = lines.pop();
       for (const line of lines) {
         if (line.startsWith("data:")) yield JSON.parse(line.slice(5));
